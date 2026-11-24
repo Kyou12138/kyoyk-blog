@@ -1,6 +1,7 @@
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, scrypt as scryptAsync, scryptSync, timingSafeEqual } from "node:crypto";
 
 const KEY_LENGTH = 32;
+export const MAX_PASSWORD_LENGTH = 256;
 const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
 const secret = (): string => {
@@ -18,17 +19,45 @@ export const hashPassword = (password: string): string => {
   return `scrypt:${SCRYPT.N}:${salt.toString("hex")}:${hash.toString("hex")}`;
 };
 
-export const verifyPassword = (password: string, stored: string): boolean => {
-  const [scheme, iterations, saltHex, hashHex] = stored.split(":");
-  if (scheme !== "scrypt" || !saltHex || !hashHex) return false;
+const HEX_RE = /^[0-9a-f]+$/i;
+
+export const verifyPassword = async (password: string, stored: string): Promise<boolean> => {
+  if (!password || password.length > MAX_PASSWORD_LENGTH) return false;
+  const parts = stored.split(":");
+  if (parts.length !== 4) return false;
+  const [scheme, iterations, saltHex, hashHex] = parts;
+  if (
+    scheme !== "scrypt" ||
+    !saltHex ||
+    !hashHex ||
+    saltHex.length % 2 !== 0 ||
+    hashHex.length % 2 !== 0 ||
+    saltHex.length < 16 ||
+    hashHex.length < 32 ||
+    !HEX_RE.test(saltHex) ||
+    !HEX_RE.test(hashHex)
+  ) {
+    return false;
+  }
+
+  const n = Number(iterations) || SCRYPT.N;
+  if (!Number.isInteger(n) || n < 1024 || n > 65536 || (n & (n - 1)) !== 0) return false;
 
   const salt = Buffer.from(saltHex, "hex");
   const expected = Buffer.from(hashHex, "hex");
-  const actual = scryptSync(password.normalize("NFKC"), salt, expected.length, {
-    ...SCRYPT,
-    N: Number(iterations) || SCRYPT.N,
-  });
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
+  const normalized = password.normalize("NFKC");
+
+  try {
+    const actual = await new Promise<Buffer>((resolve, reject) => {
+      scryptAsync(normalized, salt, expected.length, { ...SCRYPT, N: n }, (err, derivedKey) => {
+        if (err) reject(err);
+        else resolve(derivedKey);
+      });
+    });
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  } catch {
+    return false;
+  }
 };
 
 const sign = (payload: string): string =>

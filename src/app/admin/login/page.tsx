@@ -4,12 +4,18 @@ import { loginAction } from "../actions";
 
 export const metadata: Metadata = { title: "后台登录", robots: { index: false } };
 
+const ERROR_TEXT: Record<string, string> = {
+  rate: "登录尝试过于频繁，请 15 分钟后再试。",
+  busy: "验证通道正忙，请稍后再试。",
+};
+
 export default async function LoginPage({
   searchParams,
 }: {
   searchParams: Promise<{ error?: string }>;
 }) {
   const { error } = await searchParams;
+  const errorMessage = error ? (ERROR_TEXT[error] ?? "密码不正确。") : null;
 
   if ((await getSkin()) === "ink") return (
     <section className="section">
@@ -19,9 +25,9 @@ export default async function LoginPage({
         <form action={loginAction} className="panel" style={{ marginTop: "1.2rem" }}>
           <div className="field">
             <label htmlFor="password">密码</label>
-            <input id="password" name="password" type="password" autoComplete="current-password" required />
+            <input id="password" name="password" type="password" autoComplete="current-password" maxLength={256} required />
           </div>
-          {error && <p className="error" role="alert">密码不正确。</p>}
+          {errorMessage && <p className="error" role="alert">{errorMessage}</p>}
           <button className="button" type="submit">
             进入后台
           </button>
@@ -45,13 +51,14 @@ export default async function LoginPage({
               name="password"
               type="password"
               autoComplete="current-password"
+              maxLength={256}
               autoFocus
               required
             />
           </div>
-          {error && (
+          {errorMessage && (
             <p className="error" role="alert">
-              密码不正确。
+              {errorMessage}
             </p>
           )}
           <button className="button button--primary admin-login__submit" type="submit">

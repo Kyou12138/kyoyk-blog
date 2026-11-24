@@ -19,19 +19,23 @@ export async function GET(_request: Request, context: { params: Promise<{ path: 
 
   // 只允许 <64位hex>.<扩展名>，杜绝路径穿越。
   const match = /^([a-f0-9]{64})\.([a-z0-9]{2,5})$/i.exec(name);
-  const mime = match ? MIME[match[2].toLowerCase()] : undefined;
+  const ext = match?.[2].toLowerCase();
+  const mime = ext ? MIME[ext] : undefined;
   if (!match || !mime) {
     return new Response("Not found", { status: 404 });
   }
 
   try {
     const file = await fs.readFile(path.join(DATA_DIR, "uploads", name));
-    return new Response(new Uint8Array(file), {
-      headers: {
-        "content-type": mime,
-        "cache-control": "public, max-age=31536000, immutable",
-      },
-    });
+    const headers: Record<string, string> = {
+      "content-type": mime,
+      "cache-control": "public, max-age=31536000, immutable",
+      "x-content-type-options": "nosniff",
+    };
+    if (ext === "svg") {
+      headers["content-security-policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+    }
+    return new Response(new Uint8Array(file), { headers });
   } catch {
     return new Response("Not found", { status: 404 });
   }

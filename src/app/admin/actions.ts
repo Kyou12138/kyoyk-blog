@@ -1,8 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { verifyPassword } from "@/lib/auth";
+import { loginGuard, resolveClientIp } from "@/lib/loginGuard";
 import { sealBody } from "@/lib/secret";
 import { plainExcerpt } from "@/lib/markdown";
 import { deletePost, savePost, type PostStatus } from "@/lib/posts";
@@ -12,10 +14,23 @@ const text = (form: FormData, key: string): string => String(form.get(key) ?? ""
 const optional = (form: FormData, key: string): string | null => text(form, key) || null;
 
 export async function loginAction(formData: FormData) {
+  const ip = resolveClientIp(await headers());
+  const ticket = loginGuard.acquire(ip);
+  if (!ticket.ok) {
+    redirect(`/admin/login?error=${ticket.reason}`);
+  }
+
   const password = text(formData, "password");
   const stored = process.env.AUTH_PASSWORD_HASH;
 
-  if (!stored || !password || !verifyPassword(password, stored)) {
+  let verified = false;
+  try {
+    verified = Boolean(stored && password && (await verifyPassword(password, stored)));
+  } finally {
+    ticket.release(verified);
+  }
+
+  if (!verified) {
     redirect("/admin/login?error=1");
   }
 
@@ -78,7 +93,12 @@ export async function savePostAction(formData: FormData): Promise<{ id: string }
 export async function deletePostAction(formData: FormData) {
   await requireAdmin();
   const id = text(formData, "id");
-  if (id) await deletePost(id);
+  const confirmed = text(formData, "confirm") === "yes";
+  if (!id || !confirmed) {
+    redirect(id ? `/admin/posts/${id}` : "/admin");
+  }
+  await deletePost(id);
   revalidatePath("/blog");
+  revalidatePath("/");
   redirect("/admin");
 }

@@ -27,7 +27,7 @@ const MESSAGES: Record<string, string> = {
   db: "保存失败，请重试。输入已保留。",
   date: "请输入有效的发布时间。",
   file: "没有选择文件。",
-  "file-type": "只接受 8 MB 以内的图片。",
+  "file-type": "只接受 8 MB 以内的 PNG、JPG、GIF、WebP 或 AVIF 图片。",
   unauthorized: "登录已过期，请重新登录。",
 };
 
@@ -50,10 +50,42 @@ export default function PostEditor({
   const [previewError, setPreviewError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [metaDirty, setMetaDirty] = useState(false);
+  const [draggingFile, setDraggingFile] = useState(false);
   const unchanged = body === (post?.body ?? "") && title === (post?.title ?? "");
+  const isDirty = !unchanged || metaDirty;
   const [status, setStatus] = useState<string>("");
+  const formRef = useRef<HTMLFormElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!confirmDelete || deleting) return;
+    const timer = window.setTimeout(() => setConfirmDelete(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [confirmDelete, deleting]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        formRef.current?.requestSubmit();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!isDirty || saving || deleting) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty, saving, deleting]);
 
   const insert = useCallback((snippet: string) => {
     const el = textareaRef.current;
@@ -94,6 +126,14 @@ export default function PostEditor({
 
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const file = Array.from(event.clipboardData.files).find((item) => item.type.startsWith("image/"));
+    if (!file) return;
+    event.preventDefault();
+    void upload(file);
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLTextAreaElement>) => {
+    setDraggingFile(false);
+    const file = Array.from(event.dataTransfer.files).find((item) => item.type.startsWith("image/"));
     if (!file) return;
     event.preventDefault();
     void upload(file);
@@ -144,6 +184,7 @@ export default function PostEditor({
       const result = await savePostAction(new FormData(event.currentTarget));
       if ("error" in result) setSaveError(MESSAGES[result.error] ?? MESSAGES.db);
       else {
+        setMetaDirty(false);
         router.replace(`/admin/posts/${result.id}?saved=1`);
         router.refresh();
       }
@@ -251,9 +292,18 @@ export default function PostEditor({
           id="body"
           name="body"
           value={body}
+          className={draggingFile ? "is-dragging" : undefined}
           onChange={(event) => setBody(event.target.value)}
           onPaste={handlePaste}
-          placeholder={ink ? "支持 Markdown 与 HTML；可直接粘贴剪贴板里的截图" : "撰写正文，支持直接粘贴剪贴板截图上传…"}
+          onDragOver={(event) => {
+            if (Array.from(event.dataTransfer.types).includes("Files")) {
+              event.preventDefault();
+              setDraggingFile(true);
+            }
+          }}
+          onDragLeave={() => setDraggingFile(false)}
+          onDrop={handleDrop}
+          placeholder={ink ? "支持 Markdown 与 HTML；可直接粘贴或拖入图片上传（Ctrl/⌘+S 保存）" : "撰写正文，支持粘贴或拖入图片上传（Ctrl/⌘+S 保存）…"}
         />
       </div>
 
@@ -285,19 +335,53 @@ export default function PostEditor({
   );
 
   const deleteForm = post && (
-    <form action={deletePostAction}>
-      <input type="hidden" name="id" value={post.id} />
-      <button className={ink ? "button button--ghost" : "button button--danger-ghost"} type="submit">
+    confirmDelete ? (
+      <form
+        action={deletePostAction}
+        onSubmit={() => setDeleting(true)}
+        className="delete-confirm"
+      >
+        <input type="hidden" name="id" value={post.id} />
+        <input type="hidden" name="confirm" value="yes" />
+        <span className="delete-confirm__hint" role="status">不可恢复：</span>
+        <button className="button button--danger button--sm" type="submit" disabled={deleting}>
+          {deleting ? "删除中…" : "确认永久删除"}
+        </button>
+        <button
+          className="button button--ghost button--sm"
+          type="button"
+          onClick={() => setConfirmDelete(false)}
+          disabled={deleting}
+        >
+          取消
+        </button>
+      </form>
+    ) : (
+      <button
+        className={ink ? "button button--ghost" : "button button--danger-ghost"}
+        type="button"
+        onClick={() => setConfirmDelete(true)}
+      >
         {ink ? "删除" : "删除笔记"}
       </button>
-    </form>
+    )
   );
 
   if (ink) {
     return (
       <div style={{ display: "grid", gap: "1.2rem" }}>
         {messages}
-        <form id="post-editor-form" onSubmit={save}>
+        <form
+          ref={formRef}
+          id="post-editor-form"
+          onSubmit={save}
+          onChange={(event) => {
+            const target = event.target as HTMLElement;
+            if (target.id !== "body" && target.id !== "title") {
+              setMetaDirty(true);
+            }
+          }}
+        >
           {post && <input type="hidden" name="id" value={post.id} />}
           {titleField}
           <div style={{ display: "grid", gap: "1rem", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
@@ -331,7 +415,18 @@ export default function PostEditor({
   return (
     <div className="editor-studio">
       {messages}
-      <form id="post-editor-form" onSubmit={save} className="editor-form">
+      <form
+        ref={formRef}
+        id="post-editor-form"
+        onSubmit={save}
+        className="editor-form"
+        onChange={(event) => {
+          const target = event.target as HTMLElement;
+          if (target.id !== "body" && target.id !== "title") {
+            setMetaDirty(true);
+          }
+        }}
+      >
         {post && <input type="hidden" name="id" value={post.id} />}
         {titleField}
         <div className="editor-meta-grid">
