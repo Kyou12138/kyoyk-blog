@@ -29,10 +29,18 @@ const LANG_MAP: Record<string, string> = {
   yml: "YAML",
   dockerfile: "Dockerfile",
   docker: "Docker",
+  go: "Go",
+  rust: "Rust",
+  rs: "Rust",
+  java: "Java",
+  toml: "TOML",
 };
 
+const COPY_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+const CHECK_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
+
 /**
- * 为正文代码块挂载出版级题头栏与复制动作。
+ * 为正文代码块挂载工程级题头栏、行数统计与矢量复制状态反馈。
  */
 export default function CodeCopyButtons({ ink }: { ink: boolean }) {
   useEffect(() => {
@@ -42,7 +50,11 @@ export default function CodeCopyButtons({ ink }: { ink: boolean }) {
       if (pre.parentElement?.classList.contains("code-block")) continue;
 
       const rawLang = pre.getAttribute("data-lang") || "";
-      const displayLang = LANG_MAP[rawLang] || (rawLang ? rawLang.toUpperCase() : ink ? "CODE" : "TEXT");
+      const displayLang =
+        LANG_MAP[rawLang] || (rawLang ? rawLang.toUpperCase() : ink ? "CODE" : "TEXT");
+
+      const rawText = pre.querySelector("code")?.textContent ?? "";
+      const lineCount = rawText ? rawText.replace(/\n$/, "").split("\n").length : 0;
 
       const wrapper = document.createElement("div");
       wrapper.className = "code-block";
@@ -50,15 +62,44 @@ export default function CodeCopyButtons({ ink }: { ink: boolean }) {
       const header = document.createElement("div");
       header.className = "code-block__header";
 
+      const langGroup = document.createElement("div");
+      langGroup.className = "code-block__meta";
+
+      if (ink) {
+        const dots = document.createElement("span");
+        dots.className = "code-block__dots";
+        dots.setAttribute("aria-hidden", "true");
+        dots.append(...Array.from({ length: 3 }, () => document.createElement("i")));
+        langGroup.appendChild(dots);
+      }
+
       const langSpan = document.createElement("span");
       langSpan.className = "code-block__lang";
       langSpan.textContent = displayLang;
+      langGroup.appendChild(langSpan);
+
+      if (lineCount >= 4) {
+        const linesSpan = document.createElement("span");
+        linesSpan.className = "code-block__lines";
+        linesSpan.textContent = `${lineCount}L`;
+        langGroup.appendChild(linesSpan);
+      }
 
       const button = document.createElement("button");
       button.type = "button";
       button.className = "code-copy";
       button.setAttribute("aria-label", "复制代码");
-      button.textContent = "复制";
+
+      const renderBtn = (state: "idle" | "ok" | "err") => {
+        if (state === "ok") {
+          button.innerHTML = `${CHECK_SVG}<span>已复制</span>`;
+        } else if (state === "err") {
+          button.innerHTML = `<span>失败</span>`;
+        } else {
+          button.innerHTML = `${COPY_SVG}<span>复制</span>`;
+        }
+      };
+      renderBtn("idle");
 
       let timer = 0;
       const onClick = async () => {
@@ -94,29 +135,18 @@ export default function CodeCopyButtons({ ink }: { ink: boolean }) {
           }
         }
 
-        button.textContent = success ? "已复制" : "失败";
+        renderBtn(success ? "ok" : "err");
         if (success) button.classList.add("is-copied");
 
         timer = window.setTimeout(() => {
-          button.textContent = "复制";
+          renderBtn("idle");
           button.classList.remove("is-copied");
         }, 1600);
       };
 
       button.addEventListener("click", onClick);
 
-      if (ink) {
-        const meta = document.createElement("div");
-        meta.className = "code-block__meta";
-        const dots = document.createElement("span");
-        dots.className = "code-block__dots";
-        dots.setAttribute("aria-hidden", "true");
-        dots.append(...Array.from({ length: 3 }, () => document.createElement("i")));
-        meta.append(dots, langSpan);
-        header.appendChild(meta);
-      } else {
-        header.appendChild(langSpan);
-      }
+      header.appendChild(langGroup);
       header.appendChild(button);
 
       pre.replaceWith(wrapper);

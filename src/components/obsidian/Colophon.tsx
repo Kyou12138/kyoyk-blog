@@ -1,3 +1,5 @@
+import { SwarmTriggerButton } from "@/components/SwarmLauncher";
+
 const stack = [
   {
     title: "Next.js 15 (App Router Standalone)",
@@ -18,14 +20,14 @@ const stack = [
     category: "SECURITY LAYER",
     badge: "Cookie Auth",
     href: "https://nodejs.org/api/crypto.html#cryptoscryptpassword-salt-keylen-options-callback",
-    why: "单作者个人站架构，不需要冗余的多租户 Users 表。密码经 Scrypt (N=16384) 散列，会话由服务端 HMAC-SHA256 签名签发 HttpOnly Cookie。",
+    why: "单作者个人站架构，无需多租户用户表。口令经异步 Scrypt 散列并配内存滑动窗口防爆破限流，会话由 HMAC-SHA256 签发 HttpOnly Cookie。",
   },
   {
-    title: "私有笔记封存：Scrypt + AES-256-GCM",
+    title: "私有笔记封存 (AES-256-GCM)",
     category: "ENCRYPTED STORAGE",
     badge: "AES-GCM",
     href: "https://nodejs.org/api/crypto.html#class-aesgcm",
-    why: "正文入库前客户端/服务端派生密钥加密封存，库中仅存密文与 Tag。服务端无明文泄露风险，解密密钥封入会话 Cookie 保障无感阅读。",
+    why: "私有笔记入库前以服务端派生密钥加密为密文与认证标签，数据库与备份中均不留明文，登录后台后自动解密阅读。",
   },
   {
     title: "Markdown-it + Highlight.js 静态管线",
@@ -57,11 +59,14 @@ export default function ColophonPage() {
           <p className="section-block__desc">
             轻量单租户全栈站点的技术选型与工程权衡。不依赖庞大框架抽象，用最精简可信的代码解决问题。
           </p>
+          <div style={{ marginTop: "1.1rem" }}>
+            <SwarmTriggerButton className="button button--ghost button--sm" label="✦ 召唤多智能体蓝图重绘 (Alt+Shift+S)" />
+          </div>
         </header>
 
         <div className="arch-grid">
           {stack.map((item) => (
-            <article key={item.title} className="arch-card">
+            <article key={item.title} className="arch-card" data-spotlight>
               <div className="arch-card__top">
                 <span className="arch-card__category">{item.category}</span>
                 <span className="arch-card__badge">{item.badge}</span>

@@ -97,7 +97,7 @@ export default function AboutPage(): ReactNode {
 
             <div className={styles.milestoneGrid}>
               {originMilestones.map((item) => (
-                <article key={item.title} className={styles.milestoneCard}>
+                <article key={item.title} className={styles.milestoneCard} data-spotlight>
                   <div className={styles.milestoneTop}>
                     <span className={styles.milestoneCode}>{item.code}</span>
                     <span className={styles.milestoneSub}>{item.subtitle}</span>

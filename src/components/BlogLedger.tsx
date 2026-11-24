@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { highlightTokens } from "@/components/SearchPalette";
 import { dateParts, permalink } from "@/lib/format";
 import type { PostSummary } from "@/lib/posts";
 
@@ -22,6 +23,32 @@ export default function BlogLedger({
 }: BlogLedgerProps) {
   const [keyword, setKeyword] = useState(initialKeyword);
   const [selectedTag, setSelectedTag] = useState(initialTag);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLSelectElement ||
+        (active instanceof HTMLElement && active.isContentEditable) ||
+        document.querySelector("dialog[open]")
+      ) {
+        return;
+      }
+      event.preventDefault();
+      searchRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const tokens = useMemo(
+    () => keyword.trim().toLowerCase().split(/\s+/).filter(Boolean),
+    [keyword],
+  );
 
   const filteredPosts = useMemo(() => {
     let result = initialPosts;
@@ -30,19 +57,21 @@ export default function BlogLedger({
       result = result.filter((p) => p.tags.includes(selectedTag));
     }
 
-    if (keyword.trim()) {
-      const q = keyword.trim().toLowerCase();
-      result = result.filter(
-        (p) =>
-          p.title.toLowerCase().includes(q) ||
-          p.description?.toLowerCase().includes(q) ||
-          p.excerpt?.toLowerCase().includes(q) ||
-          p.tags.some((t) => t.toLowerCase().includes(q)),
-      );
+    if (tokens.length > 0) {
+      result = result.filter((p) => {
+        const title = p.title.toLowerCase();
+        const desc = p.description?.toLowerCase() ?? "";
+        const excerpt = p.excerpt?.toLowerCase() ?? "";
+        const tagText = p.tags.join(" ").toLowerCase();
+        return tokens.every(
+          (q) =>
+            title.includes(q) || desc.includes(q) || excerpt.includes(q) || tagText.includes(q),
+        );
+      });
     }
 
     return result;
-  }, [initialPosts, selectedTag, keyword]);
+  }, [initialPosts, selectedTag, tokens]);
 
   const groups = useMemo(() => {
     const list: Array<{ year: string; posts: PostSummary[] }> = [];
@@ -69,60 +98,90 @@ export default function BlogLedger({
 
   return (
     <div className="blog-ledger">
-      {ink ? <div className="ledger-header">
-        <div className="ledger-header__meta">
-          <span className="ledger-header__dot" />
-          <span className="ledger-header__tag">KNOWLEDGE VAULT // SYSTEM LEDGER</span>
-          <span className="ledger-header__count">{filteredPosts.length} / {initialPosts.length} 篇</span>
+      {ink ? (
+        <div className="ledger-header">
+          <div className="ledger-header__meta">
+            <span className="ledger-header__dot" />
+            <span className="ledger-header__tag">KNOWLEDGE VAULT // SYSTEM LEDGER</span>
+            <span className="ledger-header__count">
+              {filteredPosts.length} / {initialPosts.length} 篇
+            </span>
+          </div>
+          <h1 className="ledger-header__title">技术笔记与系统知识库</h1>
+          <p className="ledger-header__desc">
+            涵盖全栈底层架构、MCP 协议、LLM 智能体流水线与系统工程实践的系统化思考。
+          </p>
         </div>
-        <h1 className="ledger-header__title">技术笔记与系统知识库</h1>
-        <p className="ledger-header__desc">
-          涵盖全栈底层架构、MCP 协议、LLM 智能体流水线与系统工程实践的系统化思考。
-        </p>
-      </div> : <header className="editorial-head">
-        <h1 className="editorial-head__title">笔记</h1>
-        <div className="editorial-head__aside">
-          <span className="editorial-head__count">{countText}</span>
-          <Link href="/blog/tags" className="editorial-head__link">
-            标签 ({tags.length}) →
-          </Link>
-        </div>
-      </header>}
+      ) : (
+        <header className="editorial-head">
+          <h1 className="editorial-head__title">笔记</h1>
+          <div className="editorial-head__aside">
+            <span className="editorial-head__count">{countText}</span>
+            <Link href="/blog/tags" className="editorial-head__link">
+              标签 ({tags.length}) →
+            </Link>
+          </div>
+        </header>
+      )}
 
-      <div className="ledger-toolbar">
+      <div className="ledger-toolbar" data-spotlight={ink ? "" : undefined}>
         <div className="ledger-search">
-          {ink ? <span className="ledger-search__icon" aria-hidden="true">🔍</span> : <svg
-            className="ledger-search__icon"
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="11" cy="11" r="7.5" />
-            <path d="m20 20-3.8-3.8" />
-          </svg>}
+          {ink ? (
+            <span className="ledger-search__icon" aria-hidden="true">
+              🔍
+            </span>
+          ) : (
+            <svg
+              className="ledger-search__icon"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7.5" />
+              <path d="m20 20-3.8-3.8" />
+            </svg>
+          )}
           <input
+            ref={searchRef}
             type="search"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
-            placeholder={ink ? "即时过滤笔记标题、描述或标签..." : "检索标题、摘要或标签…"}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                if (keyword) setKeyword("");
+                else e.currentTarget.blur();
+              }
+            }}
+            placeholder={
+              ink
+                ? "即时过滤笔记标题、描述或标签（支持空格分词）..."
+                : "检索标题、摘要或标签（支持空格多词组合）…"
+            }
             className="ledger-search__input"
             aria-label="即时过滤笔记"
           />
-          {keyword && (
+          {keyword ? (
             <button
               type="button"
-              onClick={() => setKeyword("")}
+              onClick={() => {
+                setKeyword("");
+                searchRef.current?.focus();
+              }}
               className="ledger-search__clear"
               aria-label="清空搜索"
             >
               {ink ? "✕" : "清空"}
             </button>
+          ) : (
+            <kbd className="ledger-search__kbd" aria-hidden="true">
+              /
+            </kbd>
           )}
         </div>
 
@@ -133,7 +192,12 @@ export default function BlogLedger({
             aria-pressed={!selectedTag}
             onClick={() => setSelectedTag("")}
           >
-            全部 {ink ? `(${initialPosts.length})` : <span className="ledger-tag__num">{initialPosts.length}</span>}
+            全部{" "}
+            {ink ? (
+              `(${initialPosts.length})`
+            ) : (
+              <span className="ledger-tag__num">{initialPosts.length}</span>
+            )}
           </button>
           {tags.map((t) => {
             const active = selectedTag === t.name;
@@ -194,9 +258,13 @@ export default function BlogLedger({
 
                       <div className="ledger-row__main">
                         <RowTag className="ledger-row__title">
-                          <Link href={href}>{post.title}</Link>
+                          <Link href={href}>{highlightTokens(post.title, tokens)}</Link>
                         </RowTag>
-                        {ink && post.description && post.description !== post.title && <p className="ledger-row__desc">{post.description}</p>}
+                        {ink && post.description && post.description !== post.title && (
+                          <p className="ledger-row__desc">
+                            {highlightTokens(post.description, tokens)}
+                          </p>
+                        )}
                       </div>
 
                       <div className="ledger-row__aside">

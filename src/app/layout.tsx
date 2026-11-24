@@ -4,6 +4,7 @@ import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
 import SearchPalette from "@/components/SearchPalette";
 import MagneticPull from "@/components/MagneticPull";
+import SwarmLauncher from "@/components/SwarmLauncher";
 import { SITE_NAME, SITE_TAGLINE, SITE_URL } from "@/lib/site";
 import SpotlightEffect from "@/components/obsidian/SpotlightEffect";
 import { getSkin } from "@/lib/skinPreference";
@@ -56,12 +57,13 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <script dangerouslySetInnerHTML={{ __html: SKIN_BOOT }} />
       </head>
       <body>
-        <SiteHeader skin={skin} />
+        <SiteHeader skin={skin} altStylesheet={skinStylesheet(!ink)} />
         {children}
         <SiteFooter ink={ink} />
         <SearchPalette ink={ink} />
         {ink && <SpotlightEffect />}
         <MagneticPull ink={ink} />
+        <SwarmLauncher />
       </body>
     </html>
   );

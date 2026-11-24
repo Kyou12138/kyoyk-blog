@@ -38,6 +38,12 @@ type TooltipState = {
   y: number;
   cw: number;
   ch: number;
+  bearing: number;
+};
+
+type PulseRing = {
+  node: Node;
+  progress: number;
 };
 
 const rgbTriple = (hex: string): string => {
@@ -239,6 +245,18 @@ export default function KnowledgeGraph({
     let pointerX = -9999;
     let pointerY = -9999;
     let t = 0;
+    const pulses: PulseRing[] = [];
+
+    const spawnPulse = (node: Node) => {
+      if (reduced) return;
+      if (pulses.length > 5) pulses.shift();
+      pulses.push({ node, progress: 0 });
+    };
+
+    const bearingDeg = (x: number, y: number): number => {
+      const deg = (Math.atan2(y - h / 2, x - w / 2) * 180) / Math.PI;
+      return Math.round((deg + 360) % 360);
+    };
 
     const pos = (n: Node) => {
       if (n === dragNode && pointerX > -999) {
@@ -317,6 +335,39 @@ export default function KnowledgeGraph({
       for (const n of nodes) {
         const target = !activeSet || activeSet.has(n) ? 1 : 0.14;
         n.visAlpha += (target - n.visAlpha) * (reduced ? 1 : 0.18);
+      }
+
+      // 锁定节点极坐标测绘径向虚线
+      if (focusNode) {
+        const fp = pos(focusNode);
+        ctx.save();
+        ctx.setLineDash([2, 5]);
+        ctx.strokeStyle = `rgba(${P.accentRgb}, 0.24)`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(fp.x, fp.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // 测绘阻尼脉冲圆环
+      for (let i = pulses.length - 1; i >= 0; i--) {
+        const pulse = pulses[i];
+        pulse.progress += 0.028;
+        if (pulse.progress >= 1) {
+          pulses.splice(i, 1);
+          continue;
+        }
+        const { x, y } = pos(pulse.node);
+        const ease = 1 - (1 - pulse.progress) ** 3;
+        const radius = pulse.node.r + 3 + ease * 24;
+        const alpha = (1 - pulse.progress) * 0.5;
+        ctx.strokeStyle = `rgba(${P.accentRgb}, ${alpha.toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(x, y, radius, 0, Math.PI * 2);
+        ctx.stroke();
       }
 
       // (C) 墨丝连线与朱砂脉冲微粒
@@ -551,18 +602,28 @@ export default function KnowledgeGraph({
 
       if (isDragging && dragNode) {
         canvas.style.cursor = "grabbing";
-        setTooltip({ node: dragNode, x: pointerX, y: pointerY, cw: w, ch: h });
+        setTooltip({
+          node: dragNode,
+          x: pointerX,
+          y: pointerY,
+          cw: w,
+          ch: h,
+          bearing: bearingDeg(pointerX, pointerY),
+        });
         if (reduced) draw();
         return;
       }
 
       const hit = pickNode(e.clientX, e.clientY);
+      if (hit && hit !== hoverNode) {
+        spawnPulse(hit);
+      }
       hoverNode = hit;
       canvas.style.cursor = hit ? "grab" : "default";
 
       if (hit) {
         const { x, y } = pos(hit);
-        setTooltip({ node: hit, x, y, cw: w, ch: h });
+        setTooltip({ node: hit, x, y, cw: w, ch: h, bearing: bearingDeg(x, y) });
       } else {
         setTooltip(null);
       }
@@ -584,6 +645,7 @@ export default function KnowledgeGraph({
         dragStartY = e.clientY;
         canvas.style.cursor = "grabbing";
         canvas.setPointerCapture(e.pointerId);
+        spawnPulse(hit);
       }
     };
 
@@ -593,10 +655,12 @@ export default function KnowledgeGraph({
           canvas.releasePointerCapture(e.pointerId);
         }
         const dragDist = Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY);
-        const targetHref = dragNode.href;
+        const released = dragNode;
+        const targetHref = released.href;
         isDragging = false;
         dragNode = null;
         canvas.style.cursor = hoverNode ? "grab" : "default";
+        spawnPulse(released);
         if (dragDist < 6) {
           router.push(targetHref);
         }
@@ -679,7 +743,9 @@ export default function KnowledgeGraph({
 
       <div className={styles.plateMarkBottom} aria-hidden="true">
         <span>
-          {String(posts.length).padStart(2, "0")} · {String(tagCount).padStart(2, "0")}
+          {tooltip
+            ? `AZ ${String(tooltip.bearing).padStart(3, "0")}° · ${String(posts.length).padStart(2, "0")}/${String(tagCount).padStart(2, "0")}`
+            : `${String(posts.length).padStart(2, "0")} · ${String(tagCount).padStart(2, "0")}`}
         </span>
       </div>
 

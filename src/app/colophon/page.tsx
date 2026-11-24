@@ -1,4 +1,5 @@
 import ObsidianColophon from "@/components/obsidian/Colophon";
+import { SwarmTriggerButton } from "@/components/SwarmLauncher";
 import { getSkin } from "@/lib/skinPreference";
 import type { Metadata } from "next";
 
@@ -65,6 +66,7 @@ export default async function ColophonPage() {
           <h1 className="editorial-head__title">Colophon</h1>
           <div className="editorial-head__aside">
             <span className="editorial-head__count">0{stack.length} 项</span>
+            <SwarmTriggerButton className="button button--ghost button--sm" label="✦ 蓝图重绘本页" />
           </div>
         </header>
 

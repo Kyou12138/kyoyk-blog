@@ -309,6 +309,7 @@ export default function ProjPage(): ReactNode {
                     target="_blank"
                     rel="noopener noreferrer"
                     className={styles.card}
+                    data-spotlight
                   >
                     <div className={styles.cardTop}>
                       <div className={styles.cardIcon}>

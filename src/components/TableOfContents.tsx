@@ -9,7 +9,9 @@ type Props = {
 
 export default function TableOfContents({ headings }: Props) {
   const [activeId, setActiveId] = useState<string>(headings[0]?.id ?? "");
+  const [rail, setRail] = useState<{ top: number; height: number } | null>(null);
   const tocRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
 
   useEffect(() => {
     if (headings.length === 0) return;
@@ -18,7 +20,7 @@ export default function TableOfContents({ headings }: Props) {
     const findActive = () => {
       if (elements.length === 0) return;
 
-      const topOffset = 130; // 顶部导航与边距的基准线
+      const topOffset = 130;
       let current = elements[0].id;
 
       for (const el of elements) {
@@ -42,7 +44,6 @@ export default function TableOfContents({ headings }: Props) {
     window.addEventListener("scroll", onScroll, { passive: true });
     findActive();
 
-    // 窄屏目录点击后自动收起 details，避免挡住正文阅读
     const mobileDetails = document.querySelector<HTMLDetailsElement>(".toc-mobile");
     const onMobileClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement;
@@ -59,19 +60,34 @@ export default function TableOfContents({ headings }: Props) {
     };
   }, [headings]);
 
-  // 当高亮小节变化时，让大纲容器自动滚动跟随（针对超长大纲）
+  // 高亮小节变化时：同步物理游标位移、让大纲容器滚动跟随，并更新移动端激活态
   useEffect(() => {
-    if (!activeId || !tocRef.current) return;
-    const activeEl = tocRef.current.querySelector<HTMLElement>(`a[href="#${CSS.escape(activeId)}"]`);
-    const toc = tocRef.current;
-    if (activeEl && toc.clientHeight) {
-      const row = activeEl.getBoundingClientRect();
-      const box = toc.getBoundingClientRect();
-      if (row.bottom > box.bottom) toc.scrollTop += row.bottom - box.bottom;
-      else if (row.top < box.top) toc.scrollTop -= box.top - row.top;
+    const syncRail = () => {
+      if (!activeId || !listRef.current) return;
+      const activeEl = listRef.current.querySelector<HTMLElement>(
+        `a[href="#${CSS.escape(activeId)}"]`,
+      );
+      if (activeEl && activeEl.offsetHeight > 0) {
+        setRail({ top: activeEl.offsetTop, height: activeEl.offsetHeight });
+      }
+    };
+
+    syncRail();
+    window.addEventListener("resize", syncRail);
+
+    if (activeId && tocRef.current) {
+      const activeEl = tocRef.current.querySelector<HTMLElement>(
+        `a[href="#${CSS.escape(activeId)}"]`,
+      );
+      const toc = tocRef.current;
+      if (activeEl && toc.clientHeight) {
+        const row = activeEl.getBoundingClientRect();
+        const box = toc.getBoundingClientRect();
+        if (row.bottom > box.bottom) toc.scrollTop += row.bottom - box.bottom;
+        else if (row.top < box.top) toc.scrollTop -= box.top - row.top;
+      }
     }
 
-    // 同时给移动端目录里的对应 a 标上 is-active
     const mobileLinks = document.querySelectorAll<HTMLAnchorElement>(".toc-mobile .toc__item a");
     mobileLinks.forEach((a) => {
       const targetId = a.getAttribute("href")?.slice(1);
@@ -81,14 +97,36 @@ export default function TableOfContents({ headings }: Props) {
         a.classList.remove("is-active");
       }
     });
-  }, [activeId]);
+
+    return () => window.removeEventListener("resize", syncRail);
+  }, [activeId, headings]);
 
   if (headings.length <= 1) return null;
 
+  const activeIdx = Math.max(
+    0,
+    headings.findIndex((h) => h.id === activeId),
+  );
+
   return (
     <nav ref={tocRef} className="toc" aria-label="笔记目录">
-      <p className="toc__title">目录</p>
-      <ol className="toc__list">
+      <div className="toc__head">
+        <p className="toc__title">目录</p>
+        <span className="toc__counter" aria-hidden="true">
+          {String(activeIdx + 1).padStart(2, "0")} / {String(headings.length).padStart(2, "0")}
+        </span>
+      </div>
+      <ol ref={listRef} className="toc__list" data-rail={rail ? "1" : undefined}>
+        {rail && (
+          <span
+            className="toc__rail"
+            aria-hidden="true"
+            style={{
+              transform: `translateY(${rail.top}px)`,
+              height: `${rail.height}px`,
+            }}
+          />
+        )}
         {headings.map((heading) => {
           const isActive = heading.id === activeId;
           return (

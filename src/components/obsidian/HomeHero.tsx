@@ -55,10 +55,10 @@ export default function HomeHero({ posts, tagCount }: { posts: GraphPost[]; tagC
           前端、后端与 AI 工具的工程实践。这是站内全部 {posts.length} 篇笔记与 {tagCount} 个主题的拓扑图谱：探索关联网络，点击直接阅读。
         </p>
         <div className={styles.actions}>
-          <Link className={styles.primary} href="/blog">
+          <Link className={styles.primary} href="/blog" data-magnetic>
             浏览知识库 ➔
           </Link>
-          <Link className={styles.secondary} href="/proj">
+          <Link className={styles.secondary} href="/proj" data-magnetic>
             开源工具箱 ➔
           </Link>
         </div>

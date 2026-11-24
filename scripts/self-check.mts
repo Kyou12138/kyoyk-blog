@@ -5,7 +5,9 @@
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { DEFAULT_SKIN, isSkin, SKIN_BOOT, SKIN_STORAGE_KEY } from "../src/lib/skins.ts";
-import { createToken, hashPassword, verifyPassword, verifyToken } from "../src/lib/auth.ts";
+import { createToken, hashPassword, MAX_PASSWORD_LENGTH, verifyPassword, verifyToken } from "../src/lib/auth.ts";
+import { createLoginGuard, resolveClientIp } from "../src/lib/loginGuard.ts";
+import { detectImageType } from "../src/lib/imageMagic.ts";
 import { openBody, sealBody } from "../src/lib/secret.ts";
 import { dateParts, readingMinutes } from "../src/lib/format.ts";
 import { plainExcerpt, renderMarkdown, renderPost, stripLeadingTitle } from "../src/lib/markdown.ts";
@@ -40,10 +42,58 @@ assert.ok(plainExcerpt("字".repeat(300)).endsWith("…"));
 assert.deepEqual(dateParts("2026-03-10T00:00:00.000Z"), { year: "2026", month: "03", day: "10" });
 assert.equal(readingMinutes("中文".repeat(400)), 2);
 
-// 密码哈希：正确密码通过，错误密码拒绝
+// 密码哈希（异步 scrypt）：正确密码通过，错误/超长/畸形哈希拒绝
 const stored = hashPassword("correct horse");
-assert.equal(verifyPassword("correct horse", stored), true);
-assert.equal(verifyPassword("wrong horse", stored), false);
+assert.equal(await verifyPassword("correct horse", stored), true);
+assert.equal(await verifyPassword("wrong horse", stored), false);
+assert.equal(await verifyPassword("x".repeat(MAX_PASSWORD_LENGTH + 1), stored), false);
+assert.equal(await verifyPassword("correct horse", "scrypt:16384:zz:00"), false);
+assert.equal(await verifyPassword("correct horse", "scrypt:1000:" + stored.split(":").slice(2).join(":")), false);
+
+// 登录防爆破限流与并发闸门
+const mockHeaders = (map: Record<string, string>) => ({ get: (k: string) => map[k.toLowerCase()] ?? null });
+assert.equal(resolveClientIp(mockHeaders({ "cf-connecting-ip": "203.0.113.9", "x-forwarded-for": "1.1.1.1" }), true), "203.0.113.9");
+assert.equal(resolveClientIp(mockHeaders({ "x-forwarded-for": "198.51.100.7, 10.0.0.1" }), true), "unknown");
+assert.equal(resolveClientIp(mockHeaders({ "x-forwarded-for": "198.51.100.7, 10.0.0.1" }), false), "198.51.100.7");
+
+const guard = createLoginGuard({ windowMs: 1000, lockMs: 2000, maxFailures: 3, maxConcurrent: 2, maxBuckets: 4 });
+const c1 = guard.acquire("10.0.0.1", 100);
+const c2 = guard.acquire("10.0.0.2", 100);
+const c3 = guard.acquire("10.0.0.3", 100);
+assert.equal(c1.ok, true);
+assert.equal(c2.ok, true);
+assert.deepEqual(c3, { ok: false, reason: "busy" });
+if (c1.ok) { c1.release(false, 110); c1.release(false, 110); } // 幂等释放守卫
+if (c2.ok) c2.release(true, 110);
+assert.equal(guard.activeCount(), 0);
+
+for (const ts of [120, 130]) {
+  const t = guard.acquire("10.0.0.1", ts);
+  assert.equal(t.ok, true);
+  if (t.ok) t.release(false, ts);
+}
+const locked = guard.acquire("10.0.0.1", 500);
+assert.equal(locked.ok, false);
+if (!locked.ok) assert.equal(locked.reason, "rate");
+const unlocked = guard.acquire("10.0.0.1", 2200);
+assert.equal(unlocked.ok, true);
+if (unlocked.ok) unlocked.release(true, 2200);
+
+for (let i = 0; i < 10; i++) {
+  const t = guard.acquire(`192.0.2.${i}`, 3000 + i);
+  if (t.ok) t.release(false, 3000 + i);
+}
+assert.ok(guard.size() <= 4, "限流桶数量必须受上限约束");
+
+// 图片文件头二进制魔数校验（拦截 SVG 与伪装载荷）
+assert.deepEqual(detectImageType(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])), { ext: "png", mime: "image/png" });
+assert.deepEqual(detectImageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), { ext: "jpg", mime: "image/jpeg" });
+assert.deepEqual(detectImageType(Buffer.from("GIF89a\x01\x00")), { ext: "gif", mime: "image/gif" });
+assert.deepEqual(detectImageType(Buffer.from("RIFF\x24\x00\x00\x00WEBPVP8 ")), { ext: "webp", mime: "image/webp" });
+assert.deepEqual(detectImageType(new Uint8Array([0x00, 0x00, 0x00, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 0, 0, 0, 0])), { ext: "avif", mime: "image/avif" });
+assert.equal(detectImageType(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')), null);
+assert.equal(detectImageType(Buffer.from("<!DOCTYPE html><html></html>")), null);
+assert.equal(detectImageType(new Uint8Array([])), null);
 
 // 会话 token：有效、过期、篡改
 const token = createToken(60_000);
@@ -137,5 +187,31 @@ assert.match(tocSource, /aria-label="笔记目录"/);
 const kgraphSource = readFileSync("src/components/KnowledgeGraph.tsx", "utf8");
 assert.doesNotMatch(kgraphSource, /查看分类/);
 assert.match(kgraphSource, /查看标签/);
+
+// 安全底座与专业交互增强守卫
+const uploadRouteSource = readFileSync("src/app/api/admin/upload/route.ts", "utf8");
+assert.match(uploadRouteSource, /detectImageType/);
+assert.doesNotMatch(uploadRouteSource, /file\.name\.split/);
+
+const uploadsServeSource = readFileSync("src/app/uploads/[...path]/route.ts", "utf8");
+assert.match(uploadsServeSource, /nosniff/);
+assert.match(uploadsServeSource, /sandbox/);
+
+const actionsSource = readFileSync("src/app/admin/actions.ts", "utf8");
+assert.match(actionsSource, /loginGuard\.acquire/);
+assert.match(actionsSource, /text\(formData,\s*"confirm"\)\s*===\s*"yes"/);
+
+const editorSource = readFileSync("src/components/PostEditor.tsx", "utf8");
+assert.match(editorSource, /confirmDelete/);
+assert.match(editorSource, /beforeunload/);
+assert.match(editorSource, /requestSubmit/);
+
+assert.match(headerSource, /startViewTransition/);
+assert.match(readFileSync("src/components/obsidian/SpotlightEffect.tsx", "utf8"), /\[data-spotlight\]/);
+assert.match(tocSource, /toc__rail/);
+assert.match(readFileSync("src/components/ReadingTools.tsx", "utf8"), /to-top__ring/);
+assert.match(readFileSync("src/app/blog/[...slug]/page.tsx", "utf8"), /ImageLightbox/);
+assert.match(readFileSync("src/components/SwarmLauncher.tsx", "utf8"), /import\("@\/lib\/blueprintSwarm"\)/);
+assert.match(readFileSync("src/lib/blueprintSwarm.ts", "utf8"), /attachShadow/);
 
 console.log("self-check: 全部通过");

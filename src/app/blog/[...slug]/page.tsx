@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import CodeCopyButtons from "@/components/CodeCopyButtons";
+import ImageLightbox from "@/components/ImageLightbox";
 import ReadingTools from "@/components/ReadingTools";
 import TableOfContents from "@/components/TableOfContents";
 import { formatDate, formatDateDot, readingMinutes } from "@/lib/format";
@@ -70,6 +71,11 @@ export default async function BlogPostPage({ params }: PageProps) {
                 </Link>
               ))}
               {source && <span>{readingMinutes(source)} 分钟</span>}
+              {admin && (
+                <Link className="tag" href={`/admin/posts/${post.id}`} style={{ marginLeft: "auto" }}>
+                  编辑
+                </Link>
+              )}
             </div> : <div className="article__datum">
               <Link href="/blog" className="editorial-back">
                 ← 笔记
@@ -130,6 +136,7 @@ export default async function BlogPostPage({ params }: PageProps) {
 
           <div className="prose" dangerouslySetInnerHTML={{ __html: html }} />
           <CodeCopyButtons ink={ink} />
+          <ImageLightbox />
 
           {(newer || older) && (
             <nav className="article-nav" aria-label="上下篇笔记">

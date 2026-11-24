@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { selectSkin } from "@/app/skin-action";
 import { NAV } from "@/lib/site";
 import { SKINS, SKIN_STORAGE_KEY, type SkinId } from "@/lib/skins";
@@ -10,29 +10,172 @@ import { SKINS, SKIN_STORAGE_KEY, type SkinId } from "@/lib/skins";
 const isActive = (pathname: string, href: string): boolean =>
   href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
 
-export default function SiteHeader({ skin }: { skin: SkinId }) {
+type ViewTransitionHandle = {
+  ready?: Promise<void>;
+  updateCallbackDone?: Promise<void>;
+  finished: Promise<void>;
+};
+
+type ViewTransitionDoc = Document & {
+  startViewTransition?: (callback: () => Promise<void> | void) => ViewTransitionHandle;
+};
+
+const waitForSkinCommit = (targetSkin: SkinId, timeoutMs = 280): Promise<void> =>
+  new Promise((resolve) => {
+    const root = document.documentElement;
+
+    const waitSheetAndFinish = () => {
+      const links = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'));
+      const pendingLink = links.find((l) => l.href.includes("/skins/") && !l.sheet);
+      if (!pendingLink) {
+        window.setTimeout(resolve, 0);
+        return;
+      }
+      let doneCalled = false;
+      const done = () => {
+        if (doneCalled) return;
+        doneCalled = true;
+        window.clearTimeout(sheetTimer);
+        window.setTimeout(resolve, 0);
+      };
+      pendingLink.addEventListener("load", done, { once: true });
+      pendingLink.addEventListener("error", done, { once: true });
+      const sheetTimer = window.setTimeout(done, 180);
+    };
+
+    if (root.dataset.skin === targetSkin) {
+      waitSheetAndFinish();
+      return;
+    }
+
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      observer.disconnect();
+      window.clearTimeout(timer);
+      waitSheetAndFinish();
+    };
+
+    const observer = new MutationObserver(() => {
+      if (root.dataset.skin === targetSkin) finish();
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ["data-skin"] });
+    const timer = window.setTimeout(finish, timeoutMs);
+  });
+
+export default function SiteHeader({
+  skin,
+  altStylesheet,
+}: {
+  skin: SkinId;
+  altStylesheet?: string;
+}) {
   const ink = skin === "ink";
   const next = SKINS[(SKINS.findIndex((entry) => entry.id === skin) + 1) % SKINS.length];
   const [pending, startTransition] = useTransition();
+  const [transitioning, setTransitioning] = useState(false);
   const [failed, setFailed] = useState(false);
   const pathname = usePathname();
   const [isMac, setIsMac] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const prefetchedRef = useRef<string>("");
 
   useEffect(() => {
     setIsMac(/(Mac|iPhone|iPod|iPad)/i.test(navigator.userAgent));
   }, []);
 
-  const cycleSkin = () => {
-    startTransition(async () => {
-      setFailed(false);
+  const warmAltStylesheet = () => {
+    if (!altStylesheet || prefetchedRef.current === altStylesheet) return;
+    const willFlipSheet = (skin === "ink") !== (next.id === "ink");
+    if (!willFlipSheet) return;
+    prefetchedRef.current = altStylesheet;
+    fetch(altStylesheet, { cache: "force-cache" }).catch(() => undefined);
+  };
+
+  const cycleSkin = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (pending || transitioning) return;
+    warmAltStylesheet();
+    setFailed(false);
+
+    const persistLocal = () => {
       try {
-        await selectSkin(next.id);
+        localStorage.setItem(SKIN_STORAGE_KEY, next.id);
       } catch {
-        setFailed(true);
-        return;
+        /* Cookie already saved. */
       }
-      try { localStorage.setItem(SKIN_STORAGE_KEY, next.id); } catch { /* Cookie already saved. */ }
-    });
+    };
+
+    const doc = document as ViewTransitionDoc;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (!doc.startViewTransition || reduced) {
+      startTransition(async () => {
+        try {
+          await selectSkin(next.id);
+          persistLocal();
+        } catch {
+          setFailed(true);
+        }
+      });
+      return;
+    }
+
+    const btn = toggleRef.current;
+    const rect = btn?.getBoundingClientRect();
+    const x =
+      event.clientX > 0
+        ? event.clientX
+        : rect
+          ? rect.left + rect.width / 2
+          : window.innerWidth - 48;
+    const y =
+      event.clientY > 0
+        ? event.clientY
+        : rect
+          ? rect.top + rect.height / 2
+          : 28;
+    const maxRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y),
+    );
+
+    const root = document.documentElement;
+    root.style.setProperty("--vt-x", `${Math.round(x)}px`);
+    root.style.setProperty("--vt-y", `${Math.round(y)}px`);
+    root.style.setProperty("--vt-r", `${Math.ceil(maxRadius)}px`);
+    root.setAttribute("data-vt-skin", "1");
+    setTransitioning(true);
+
+    const cleanup = () => {
+      root.removeAttribute("data-vt-skin");
+      setTransitioning(false);
+    };
+
+    try {
+      const vt = doc.startViewTransition(async () => {
+        try {
+          await selectSkin(next.id);
+          persistLocal();
+          await waitForSkinCommit(next.id);
+        } catch {
+          setFailed(true);
+        }
+      });
+      vt.updateCallbackDone?.catch(() => undefined);
+      vt.ready?.catch(() => undefined);
+      vt.finished.catch(() => undefined).finally(cleanup);
+    } catch {
+      cleanup();
+      startTransition(async () => {
+        try {
+          await selectSkin(next.id);
+          persistLocal();
+        } catch {
+          setFailed(true);
+        }
+      });
+    }
   };
 
   return (
@@ -69,10 +212,14 @@ export default function SiteHeader({ skin }: { skin: SkinId }) {
 
         <div className="site-header__right">
           <button
+            ref={toggleRef}
             type="button"
             className="skin-toggle"
+            data-magnetic
+            onPointerEnter={warmAltStylesheet}
+            onFocus={warmAltStylesheet}
             onClick={cycleSkin}
-            disabled={pending}
+            disabled={pending || transitioning}
             aria-label={`切换皮肤，当前${SKINS.find((entry) => entry.id === skin)?.label}，切换到${next.label}`}
             title={`切换到${next.label}`}
           >
